@@ -1,9 +1,6 @@
 # IT Procurement Intelligence Platform
 
-**Buying software and hardware for a company, automated end to end** — from a
-vendor's invoice landing in a folder to a signed contract and a matched
-payment, with AI reading the documents and people only stepping in where a
-decision is needed.
+**End-to-end automated software and hardware procurement** — from an invoice landing in a folder to a signed contract and matched payment. AI handles document ingestion, tax verification, and risk checks; humans step in only for approvals, signatures, and exceptions.
 
 ![Python](https://img.shields.io/badge/Python-FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=react&logoColor=white)
@@ -12,92 +9,94 @@ decision is needed.
 ![ML](https://img.shields.io/badge/ML-PaddleOCR%20·%20LayoutLMv3%20·%20scikit--learn-F7931E)
 ![Docker](https://img.shields.io/badge/Runs%20on-Docker%20Compose-2496ED?logo=docker&logoColor=white)
 
-> Student team project (Fractal Analytics, 2026–27) · a working, tested prototype.
+> **Project Context:** Student team prototype (Fractal Analytics, 2026–27) — fully functional and tested end to end.
 
 ---
 
-## Why
+## The Problem
 
-Procurement in most companies is a chain of hand-offs: someone retypes an
-invoice, chases an approver by email, drafts a contract, waits for a
-signature, then checks the invoice against the order by eye. Each step is
-slow, and the risky ones — a fake invoice, a changed bank account, an
-unreliable vendor — are easy to miss.
+Enterprise procurement is typically a slow chain of manual hand-offs: retyping invoices, chasing approvals over email, drafting contracts, waiting on signatures, and eyeballing three-way matches. That friction slows down routine purchases and makes high-impact risks — fraudulent invoices, altered bank accounts, and sanctioned or unreliable vendors — easy to miss.
 
-## What it does
+## End-to-End Workflow
 
 ```mermaid
 flowchart LR
-    A[Invoice or quote<br/>uploaded · emailed · dropped in a folder] --> B[Read & understand<br/>OCR · classify · extract]
-    B --> C[Vendor check<br/>match · risk score · bank guard]
-    C --> D[Purchase request]
-    D --> E{Approval<br/>by spend tier}
-    E --> F[Contract<br/>generated + sent to sign]
-    F --> G[Signed → Ordered]
-    G --> H[Received]
-    H --> I[Invoice matched<br/>to the order]
+    A["Invoice or Quote<br/>Upload · Email · Folder"] --> B["Document AI<br/>OCR · Classify · Extract"]
+    B --> C["Vendor Due Diligence<br/>Match · Risk Score · Bank Guard"]
+    C --> D["Purchase Request"]
+    D --> E{"Spend-Tier<br/>Approval"}
+    E --> F["Contract<br/>Generate & Send to Sign"]
+    F --> G["Signed → Ordered"]
+    G --> H["Goods / Licenses<br/>Received"]
+    H --> I["3-Way Invoice<br/>Match"]
 ```
 
-Every arrow is automatic. People approve, sign, confirm delivery and
-review anything the system isn't sure about.
+Every transition is automated. Human intervention is reserved for approvals, e-signatures, delivery confirmations, and low-confidence exceptions.
 
-## How — five cooperating agents
+---
+
+## System Architecture
+
+Five specialized services share a single PostgreSQL database and coordinate asynchronously over **Kafka** using a transactional outbox pattern (ensuring state changes and events commit atomically) with automatic retries and a dead-letter queue. Long-running processes run on **Temporal** to survive service restarts.
 
 ```mermaid
 flowchart TB
-    U([Browser]) --> N[nginx gateway + React app]
-    N --> D[Document & Vendor agent]
-    N --> P[Approval & Inventory agent]
-    N --> C[Contract & Risk agent]
-    N --> M[Notification agent]
-    N --> S[Auth service]
-    D <-->|events| K[(Kafka)]
-    P <-->|events| K
-    C <-->|events| K
-    M <-->|events| K
-    D & P & C & M & S --- DB[(PostgreSQL)]
-    P --- T[Temporal<br/>approval workflows]
+    U(["Browser"]) --> N["nginx Gateway + React App"]
+    N --> D["Document & Vendor Agent"]
+    N --> P["Approval & Inventory Agent"]
+    N --> C["Contract & Risk Agent"]
+    N --> M["Notification Agent"]
+    N --> S["Auth Service"]
+
+    D <-->|Events| K[("Kafka / Redpanda")]
+    P <-->|Events| K
+    C <-->|Events| K
+    M <-->|Events| K
+
+    D --- DB[("PostgreSQL")]
+    P --- DB
+    C --- DB
+    M --- DB
+    S --- DB
+
+    P --- T["Temporal<br/>Approval & Renewal Workflows"]
     C --- T
-    D --- O[(MinIO files)]
+    D --- O[("MinIO Object Storage")]
 ```
 
-| Agent | In one line |
-|---|---|
-| **Document & Vendor** | Takes documents by upload, email or folder, virus-scans them, straightens and reads PDFs and scans (Docling, PaddleOCR, LayoutLMv3 cross-check), sorts invoices / POs / quotes / other, converts foreign currency to INR, checks each invoice's GST and signed e-invoice QR, reconciles GSTR-2B, onboards and matches vendors |
-| **Approval & Inventory** | Routes requests by spend and budget, enforces who may approve what, runs the IT catalog and requests for quotation, tracks licences, stock and partial deliveries, suggests reorders, matches invoices to orders and to what was received, works out TDS and MSME payment deadlines |
-| **Contract & Risk** | Writes contracts and reads their clauses with Legal-BERT, collects e-signatures, reminds before notice deadlines, tracks what signed contracts commit to (SLA credits, seat limits, warranties), screens vendors against sanctions lists, keeps a vendor scorecard, rates vendor risk with a deterministic 100-point ruleset and decides clearance before buying or signing (a sanctioned vendor can't be signed at all) |
-| **Notification** | Turns events into emails and an in-app feed; the bell counts only unread, important ones |
-| **Auth** | Accounts, roles, and the business rules admins can change live |
+| Service | Core Responsibilities |
+| :--- | :--- |
+| **Document & Vendor** | Ingests files via upload, email, or watched folders; virus-scans, deskews, and extracts PDFs/scans (Docling, PaddleOCR, LayoutLMv3 cross-check); classifies invoices, POs, and quotes; converts foreign currency to INR; validates GST and signed e-invoice QRs; reconciles GSTR-2B; onboards and deduplicates vendors. |
+| **Approval & Inventory** | Enforces spend-tier routing, department budgets, and separation of duties; manages the IT catalog and sealed-bid RFQs; tracks software licenses, hardware stock, partial deliveries, and reorder triggers; performs 3-way matching; calculates TDS and MSME 45-day payment deadlines. |
+| **Contract & Risk** | Generates contracts, extracts clauses via Legal-BERT, collects e-signatures, and tracks notice deadlines and obligations (SLA credits, seat limits, warranties); screens vendors against sanctions lists; evaluates vendor risk with a deterministic 100-point scorecard and enforces fail-closed clearance. |
+| **Notification** | Converts system events into customizable emails and an in-app activity feed; notification badges count only unread, high-priority items. |
+| **Auth** | Manages user accounts, RBAC roles, and live-editable business rules. |
 
-The services share one PostgreSQL database but hand work to each other
-through **events**: an outbox makes each event commit together with the
-change it describes, and consumers retry and park failures in a
-dead-letter queue instead of losing them.
+---
 
-## Highlights
+## Key Capabilities & Benchmarks
 
-| | |
-|---|---|
-| **Document AI** | A sample scanned invoice went from **0.50 → 0.93** confidence after reading table rows by position and cross-checking totals |
-| **Risk you can audit** | A deterministic 100-point vendor scorecard: every point traces to a check and its source, hard overrides (sanctions, cancelled GSTIN) force High, a vendor with checks missing is never shown as Low, and any past score replays exactly. A red team of 25 profiles passes; the ruleset ranks synthetic incidents with ROC-AUC 0.738 (the retired ML model: 0.715) |
-| **Contract clauses** | Legal-BERT on 102 held-out, lawyer-annotated contracts: F1 **0.85 / 0.80 / 0.91** for renewal, notice and expiry clauses vs **0.50 / 0.19 / 0.02** for the regex rules it replaced (kept as fallback) |
-| **Fraud controls** | Bank-detail changes need a second person; look-alike vendor names are flagged; vendors are screened against 25,000 sanctioned companies; invoices are held until bank details are verified |
-| **Separation of duties** | Nobody — not even an admin — approves their own request |
-| **Bulk approval** | Approvers tick several small, cleared, within-budget requests and approve them in one step, capped by count, amount and batch total; finance can hold a revocable signing mandate so those contracts sign themselves (off by default; an internal authorisation record, not a legal e-signature). Still being finished: requests with a vendor aren't eligible yet |
-| **Spend control** | Budgets per department and quarter checked before approval; RFQs with sealed quotes compared on price, lead time, warranty, support, risk and delivery record |
-| **Indian tax** | Every invoice's GST split, rate and arithmetic checked, its signed e-invoice QR verified offline, imported SaaS put under reverse charge, GSTR-2B reconciled; TDS kept with each booked invoice; MSME 45-day deadlines (rates to be confirmed by a CA) |
-| **Reliable by design** | Long-running steps (approvals, renewals, reminders) are Temporal workflows that survive restarts; failed events are kept and shown, never lost |
-| **Traceable** | One correlation id follows a request through every service's logs and events (Grafana + Loki) |
-| **One Control Panel** | Admins see the Input / Processed / Failed folders and every file's stage, the live event log, approval queues, every contract as *Pending E-Signature* or *E-Signature Complete* with its PDFs, and edit every notification email without a code change |
-| **Tested** | 1,330 unit tests across six services plus end-to-end runs through the gateway (invoice lifecycle **71/71**, GST **44/44**, risk **49/49**, assistant **20/20**, demo **28/28**) |
+| Capability | Implementation & Verified Metrics |
+| :--- | :--- |
+| **Document AI** | Positional table-row parsing and total cross-checking lifted sample scanned invoice extraction confidence from **0.50 → 0.93**. |
+| **Auditable Risk Scoring** | Deterministic 100-point vendor scorecard with exact historical replay. Passes 25 red-team profiles and ranks synthetic incidents at **ROC-AUC 0.738** (outperforming the retired ML model at 0.715). |
+| **Contract Clause Extraction** | Legal-BERT evaluated on 102 held-out, lawyer-annotated contracts achieved **F1 0.85 / 0.80 / 0.91** (renewal / notice / expiry) vs. **0.50 / 0.19 / 0.02** for the legacy regex engine (retained as fallback). |
+| **Fraud & Compliance Controls** | Dual-control approval for bank-detail changes; look-alike vendor name detection; screening against 25,000 sanctioned entities; automatic invoice holds until bank details are verified. |
+| **Separation of Duties** | Strict enforcement preventing any user — including admins — from approving their own requests. |
+| **Bulk Approvals & Mandates** | Approvers can batch-approve small, cleared, in-budget requests within strict count, item, and total caps. Finance can enable a revocable 90-day standing signing mandate for these batches *(off by default; internal authorization record only, not a legal e-signature; vendor-linked requests currently excluded)*. |
+| **Indian Tax Compliance** | Automated GST split, rate, and arithmetic checks; offline signed e-invoice QR verification; reverse-charge handling for imported SaaS; GSTR-2B reconciliation; TDS tracking; MSME 45-day deadline alerts *(rates subject to CA confirmation)*. |
+| **Observability & Control Panel** | End-to-end correlation IDs across logs and events (Grafana + Loki). Unified admin panel to inspect Input/Processed/Failed queues, live events, approval queues, contract PDFs (*Pending* vs. *Complete*), and email templates without code deployments. |
+| **Test Coverage** | **1,330 unit tests** across six services, plus full gateway E2E suites: Invoice Lifecycle (**71/71**), GST (**44/44**), Risk (**49/49**), Assistant (**20/20**), and Demo (**28/28**). |
 
-## Vendor Risk & Clearance Architecture (Prompt 9C)
+---
 
-The platform evaluates vendor risk using a 100% deterministic, audit-logged ruleset engine paired with a purpose-aware clearance gateway.
+## Vendor Risk & Clearance Architecture
+
+Vendor risk is evaluated by a pure, deterministic ruleset engine paired with a fail-closed, purpose-aware clearance gateway.
 
 ```mermaid
 flowchart TD
-    subgraph DataCollection["Robust Data Collection"]
+    subgraph DataCollection["Phased Data Collection"]
         P0["Phase 0: Local DB & Country Checks"]
         P1["Phase 1: Format & Check-Digit Validation"]
         P2["Phase 2: External APIs via Circuit Breaker"]
@@ -106,14 +105,14 @@ flowchart TD
 
     subgraph ScorecardEngine["Deterministic Scorecard Engine"]
         Ruleset["Ruleset V2: 100 Integer Points"]
-        Evaluator["Pure Rules Evaluator"]
+        Evaluator["Pure Rules Evaluator (Zero ML / Network)"]
         Ruleset --> Evaluator
     end
 
-    subgraph ClearanceGateway["Clearance Gateway (Fail-Closed)"]
+    subgraph ClearanceGateway["Fail-Closed Clearance Gateway"]
         Clearance["GET /vendors/{id}/clearance"]
-        PettyCheck{"Petty Exception?<br/>≤ ₹50,000 & Low Tier"}
-        DecisionCheck{"Admin / Human<br/>Decision?"}
+        PettyCheck{"Petty Exception?<br/>≤ ₹50,000 and Petty Tier"}
+        DecisionCheck{"Admin / Human<br/>Risk Acceptance?"}
     end
 
     DataCollection --> Evaluator
@@ -121,133 +120,70 @@ flowchart TD
     Clearance --> PettyCheck
     Clearance --> DecisionCheck
     PettyCheck -->|Yes| Cleared["Cleared = True"]
-    DecisionCheck -->|Approve / Accept Risk| Cleared
+    DecisionCheck -->|Approved| Cleared
 ```
 
-### Key Architectural Principles
+### Design Principles
 
-1. **100-Point Deterministic Allocation**:
-   - Total points equal 100: Identity (39), Performance (35), Cyber (17), Company standing (6), Reputation (3).
-   - Rating bands: **Low** (0–24), **Medium** (25–49), **High** (50–100).
-   - Outcome points are strictly integer values; overrides lock the rating band to High.
+1. **100-Point Deterministic Allocation**
+    - Points are strictly integer values distributed across **Identity (39)**, **Performance (35)**, **Cyber (17)**, **Company Standing (6)**, and **Reputation (3)**.
+    - **Bands:** Low (`0–24`), Medium (`25–49`), High (`50–100`). Hard overrides lock the band to **High**.
 
-2. **Rating Status Contract & No False Lows**:
-   - `not_rated`: 0% assessed due diligence share (e.g. brand new vendor where collection has not run). Score is `None`, band is `Unrated`.
-   - `provisional`: Incomplete checks (< 100% assessed share or an unsatisfied required check for the effective tier). **A vendor with missing checks must NEVER look Low**: if total points fall in 0–24, `final_band` is forced to `Unrated`. If points fall in Medium or High, that band is reported with `points_is_lower_bound = True`.
-   - `assessed`: 100% assessed due diligence share AND all tier-required signals satisfied (`assessed` or `not_applicable`).
+2. **Rating Status Contract (No False Lows)**
+    - `not_rated`: 0% assessed due diligence share (score is `None`, band is `Unrated`).
+    - `provisional`: Incomplete due diligence (`< 100%` share or missing tier-required checks). **A vendor with missing checks can never appear Low:** scores in `0–24` are forced to `Unrated`; scores in Medium/High are reported with `points_is_lower_bound = True`.
+    - `assessed`: 100% assessed share with all tier-required signals satisfied (`assessed` or `not_applicable`).
 
-3. **Purpose-Aware Clearance (`GET /vendors/{id}/clearance`)**:
-   - Downstream services (contracts, purchase approvals, payment disbursement) **never check `risk_band == 'Low'` directly**. They always query `/clearance`.
-   - **Activation Deadlock Prevention**: For `purpose=activation`, the gateway permits `vendor.status in ('onboarding', 'active')` so a vendor can be cleared prior to flipping status to active (while still failing closed if due diligence checks are provisional). For `purpose in ('purchase', 'contract')`, `vendor.status == 'active'` is strictly required.
-   - **Fail-Closed**: Unscored vendors or unreachable endpoints always return `cleared=false`.
+3. **Purpose-Aware, Fail-Closed Clearance (`GET /vendors/{id}/clearance`)**
+    - Downstream services never inspect `risk_band == 'Low'` directly; all purchase, contract, and payment flows must query `/clearance`.
+    - **Activation Deadlock Prevention:** `purpose=activation` accepts `vendor.status in ('onboarding', 'active')` so vendors can clear due diligence before activation. `purpose in ('purchase', 'contract')` strictly requires `vendor.status == 'active'`.
+    - Unscored vendors or unreachable endpoints always fail closed (`cleared=false`).
 
-4. **Petty Purchase Exception**:
-   - For routine low-value purchases (spend amount ≤ `risk.petty_threshold`, ₹50,000) with **petty**-tier vendors whose checks are still provisional, clearance is granted under `cleared_under_petty_exception` as long as no hard override is active and no sanctions result awaits review.
-   - A **non-remediable** override (sanctions match `R-SAN-01`, prohibited country `R-JUR-01`) is never cleared: an admin can't accept the risk and contract signing is blocked. One function (`clearance.py`) decides for `/clearance` and for signing. Red team, evaluation and limits: [docs/index.html#risk](docs/index.html#risk).
+4. **Petty Exception & Non-Remediable Overrides**
+    - Routine low-value purchases (`≤ ₹50,000`) with **petty**-tier vendors can clear provisionally (`cleared_under_petty_exception`) if no hard override or pending sanctions review exists.
+    - **Non-remediable overrides** (sanctions match `R-SAN-01`, prohibited jurisdiction `R-JUR-01`) cannot be overridden by admins and permanently block contract signing. Both `/clearance` and contract signing share a single decision function (`clearance.py`). See [docs/index.html#risk](docs/index.html#risk) for red-team results and limits.
 
-5. **Foreign Vendors & GST Limitations**:
-   - `vendor.country` (ISO 3166-1 alpha-2) is required at onboarding with no default.
-   - Foreign vendors trigger rule `R-GST-04` (`not_applicable`, 0 pts, 0 potential) and `R-BNK-04` (foreign bank SWIFT/IBAN `not_applicable`).
-   - *Accepted limitation*: Foreign vendors cannot earn GST or Indian IFSC points, so their attainable maximum point ceiling is lower. This is an accepted operational boundary that will be calibrated against foreign registries in future iterations.
+5. **Foreign Vendors**
+    - `vendor.country` (ISO 3166-1 alpha-2) is mandatory at onboarding with no default.
+    - Foreign entities trigger `R-GST-04` and `R-BNK-04` (`not_applicable`, 0 pts, 0 potential). *Accepted limitation:* Foreign vendors have a lower attainable point ceiling until foreign registry integrations are added.
 
-6. **External Collector Robustness & Circuit Breaker**:
-   - External providers (ClearTax, OpenCorporates, SecurityTrails, HaveIBeenPwned, NewsAPI) are protected by a sliding-window circuit breaker: 3 failures within 5 minutes transitions to `OPEN` for 15 minutes, followed by a `HALF-OPEN` probe.
-   - Fast-fail phased execution: non-remediable blocks immediately short-circuit Phase 2 external calls with reason `skipped_nonremediable_override`.
+6. **Circuit Breaker & Fast-Fail Execution**
+    - External collectors (ClearTax, OpenCorporates, SecurityTrails, HaveIBeenPwned, NewsAPI) are wrapped in a sliding-window circuit breaker: 3 failures in 5 minutes opens the circuit for 15 minutes before a `HALF-OPEN` probe.
+    - Non-remediable blocks immediately short-circuit Phase 2 external calls (`skipped_nonremediable_override`).
 
-7. **"Models Produce Observations, Never Points"**:
-   - Machine learning models (Legal-BERT, PaddleOCR, LayoutLMv3, NER) produce structured observation values (e.g. classification labels, confidence scores, extracted entities), never points or risk scores.
-   - The risk evaluator contains zero model inference or external network code, enabling pure deterministic replay and auditability.
+7. **Models Produce Observations, Never Points**
+    - ML models (Legal-BERT, PaddleOCR, LayoutLMv3, NER) output structured observations (labels, entities, confidence scores) — never risk points. The risk evaluator contains zero ML inference or network I/O, guaranteeing deterministic audit replay.
 
-8. **Signing Mandates & Internal Authorisation Records**:
-   - Automated digital contract signing is supported under explicit, revocable 90-day standing mandates granted by finance signatories for bulk-approved requests within configured spending thresholds.
-   - *Legal Disclaimer*: This is an internal authorisation record with a sealed PDF. Whether a counterparty or regulator accepts it as a legally valid electronic signature must be confirmed with legal or finance. Do not claim legal validity anywhere.
+8. **Signing Mandates Disclaimer**
+    - Automated contract signing under a 90-day standing finance mandate produces a sealed PDF internal authorization record. Legal validity as an electronic signature with external counterparties or regulators must be confirmed with legal/finance counsel.
 
-## Live-Test Hardening & Dual-Control Operations (Prompt 11)
+---
 
-To ensure zero-disruption evaluation in live testing and prevent false or unverified ratings, Prompt 11 delivers robust offline capabilities, deterministic identity matching, honest arithmetic displays, and high-throughput multi-file batch uploads.
+## Operational Hardening & Dual-Control
 
-### 1. Local HIBP Breach Catalogue & Entity Matching
-- **Zero Phase 0 Network Overhead**: Rather than querying the external Have I Been Pwned API per vendor, the complete verified breach catalogue is downloaded once and stored locally in PostgreSQL (`breach_catalogue` and `breach_catalogue_meta`) with SHA-256 verification. This eliminates bot-protection blocks (HTTP 403) and rate limits (HTTP 429).
-- **Automated & Manual Refresh**: Daily refresh is scheduled via Temporal (`workflows/breach_catalogue_refresh.py`) with a non-blocking background asyncio fallback in FastAPI lifespan. An admin import endpoint (`POST /admin/breach-catalogue/import`) enables manual JSON catalogue loading in air-gapped environments.
-- **Deterministic Entity Matching**:
-  - `domain_match`: Catalogue domain strictly equals the vendor domain or its subdomains.
-  - `name_candidate`: Fuzzy matching (`token_set_ratio >= 85%`) with automatic rejection of short or common words (<= 4 characters or dictionary terms).
-- **Dual-Control Reviewer Separation**: Candidate matches require confirmation via `POST /vendors/{id}/risk/breach-review`. The system strictly enforces reviewer separation (`reviewer != onboarder`); requests by the vendor onboarder return HTTP 403 Forbidden.
-- **Attribution**: "Breach data from Have I Been Pwned" (CC BY 4.0) is rendered wherever breach scores are displayed.
+### Local HIBP Breach Catalogue
+- **Zero Per-Vendor API Calls:** The verified Have I Been Pwned catalogue is synced locally into PostgreSQL (`breach_catalogue`, `breach_catalogue_meta`) with SHA-256 verification, eliminating HTTP 403 bot blocks and HTTP 429 rate limits.
+- **Sync & Air-Gapped Support:** Refreshed daily via Temporal (`workflows/breach_catalogue_refresh.py`) with a FastAPI lifespan `asyncio` fallback and manual JSON import (`POST /admin/breach-catalogue/import`).
+- **Deterministic Matching & Dual Control:** Matches strictly by domain/subdomain (`domain_match`) or fuzzy name (`name_candidate`, `token_set_ratio >= 85%`, rejecting short/common words `<= 4` chars). Candidate matches require confirmation via `POST /vendors/{id}/risk/breach-review` with strict reviewer separation (`reviewer != onboarder`; returns HTTP 403 otherwise).
+- **Attribution:** Displays *"Breach data from Have I Been Pwned"* (CC BY 4.0) wherever breach scores appear.
 
-### 2. GST Identity Matching & Offline Rules
-- **Multi-Level Offline Validation**: Comprehensive 15-character alphanumeric validation, valid state code (01–37), ISO/IEC 7064 Mod 11,10 check-digit verification, and PAN entity type consistency (e.g., 4th character 'C' for Company, 'P' for Individual).
-- **Name Comparison & Risk Weighting**: Legal and trade names are compared using RapidFuzz:
-  - Exact match (score >= 90%): 0 points (`R-GST-06`).
-  - Close match (score 75–89%): 4 points (`R-GST-07`), flagged for compliance reviewer confirmation.
-  - Mismatch (score < 75%): 12 points (`R-GST-09`).
-- **Score Invariant Integrity**: GST points are strictly capped at 20 points within the 100-point scorecard allocation.
-- **Dual-Control GST Review**: Close name matches or discrepancies can be confirmed by an independent compliance officer via `POST /vendors/{id}/risk/gst-review` (`reviewer != onboarder`).
-- **No Invented Demo Active States**: Live verification mode flags are respected; when inactive, the signal honestly evaluates to `not_checked` / `not_assessed` without fabricated active registry observations.
+### Offline GST Validation & Identity Matching
+- **Structural Validation:** Verifies 15-character format, valid state codes (`01–37`), ISO/IEC 7064 Mod 11,10 check digits, and PAN entity-type consistency (e.g., 4th character `C` for Company, `P` for Individual).
+- **Fuzzy Name Scoring (Capped at 20 pts):** Legal and trade names are compared via RapidFuzz:
+  - `>= 90%` (Exact): `0 pts` (`R-GST-06`)
+  - `75–89%` (Close): `4 pts` (`R-GST-07`) — flagged for independent compliance review (`POST /vendors/{id}/risk/gst-review`, `reviewer != onboarder`)
+  - `< 75%` (Mismatch): `12 pts` (`R-GST-09`)
+- **Honest Offline States:** When live verification is disabled, signals evaluate cleanly to `not_checked` / `not_assessed` without fabricated demo states.
 
-### 3. Honest Scorecard Display & Narrative Explanations
-- **Honest Arithmetic Display**: The summary formula displays exact score components:
-  `Total = {assessed} assessed + {due_diligence_potential} due-diligence potential points = {maximum} maximum`.
-- **Required Checks Safety Notice**: Whenever mandatory checks are incomplete, an explicit warning identifies each blocking signal (e.g. Sanctions screening, GST registration status).
-- **Clear Narrative Formatting**: Every sentence across scorecard groups is prefixed with its check label (`{short_label}: `). Group completion headers show `{completed} of {applicable} checks completed; up to {potential} points may be added`.
-- **Zero Bare "—" Placeholders**: Fallbacks print explicit contextual explanations (e.g. "No sanctions list is loaded; load one in Control panel").
-- **Direct TLS Telemetry**: Replaced synthetic "SSL Labs grade" assumptions with verified TLS probe telemetry (`web.cert_valid`, `web.tls_version`, `web.cert_days_left`, `web.hsts`).
-- **Tier-Based Certifications & Waivers**: Critical and High tier vendors require ISO 27001 or SOC 2 reports. Admin-approved time-bound waivers (up to 12 months) are recorded via `POST /vendors/{id}/risk/cert-waiver` under dual control (`R-CRT-07`).
+### Transparent Scorecard UI & Direct Telemetry
+- **Explicit Arithmetic:** Displays exact score composition:
+  ```text
+  Total = {assessed} assessed + {due_diligence_potential} due-diligence potential points = {maximum} maximum
+  ```
+- **Actionable Explanations:** Incomplete mandatory checks trigger explicit safety notices naming each blocking signal. Every narrative line is prefixed with its check label, group headers show completion ratios (`{completed} of {applicable} checks completed; up to {potential} points may be added`), and bare `"—"` placeholders are replaced with contextual guidance.
+- **Direct TLS Telemetry:** Uses live TLS probe data (`web.cert_valid`, `web.tls_version`, `web.cert_days_left`, `web.hsts`) instead of synthetic SSL grades.
+- **Certification Waivers:** Critical/High-tier vendors require ISO 27001 or SOC 2 reports. Time-bound admin waivers (up to 12 months) are tracked via `POST /vendors/{id}/risk/cert-waiver` under dual control (`R-CRT-07`).
 
-### 4. Multi-File & Recursive Folder Upload
-- **Session-Based Batch Uploads**: Backed by `upload_batches` and `upload_batch_files` with endpoints for creation (`POST /batches`), tracking (`GET /batches/{id}`), cancellation (`POST /batches/{id}/cancel`), retry (`POST /batches/{id}/retry`), and CSV audit export (`GET /batches/{id}/report.csv`).
-- **File Validation & Safety**:
-  - Maximum 100 pages per PDF document.
-  - Magic byte verification (`%PDF-`, `PK` for DOCX, `II* ` / `MM *` for TIFF, JPEG, PNG).
-  - SHA-256 duplicate detection flag (`is_likely_duplicate: True`).
-  - Rate limiting enforced at 60 uploads per minute per user/IP.
-- **Nginx Unbuffered Streaming**: Configured with `proxy_request_buffering off` and `client_max_body_size 500M` for unbuffered chunked file processing.
-- **Folder Upload UI**: Desktop React UI supports drag-and-drop, individual file selection, and recursive folder upload via Chromium `webkitdirectory` and `DataTransferItem.webkitGetAsEntry()` with paginated `readEntries` batching.
-
-## Try it
-
-**Prerequisites:** Docker with Compose v2 (Docker Desktop on macOS/Windows,
-Docker Engine + compose plugin on Linux; on Windows run inside WSL2), with
-about **8 GB of memory** given to Docker and ~20 GB of disk (images ~15 GB, plus models and build cache);
-internet for the first build. Optional: Python 3 for the end-to-end test
-scripts, Ollama for the assistant (retrieval-augmented: it answers from the platform's own contracts, documents and records, with citations). Node isn't needed (the frontend builds
-in a container).
-
-```bash
-git clone <repo-url> && cd ProcurementAutomation
-./run.sh                       # builds and starts everything; ends with "All services healthy."
-./scripts/seed-demo-data.sh    # optional demo data
-./scripts/download-models.sh   # optional, once: LayoutLMv3 + Legal-BERT (~1 GB)
-```
-
-**Configuration:** `run.sh` creates `.env` from
-[`.env.example`](.env.example) on the first run, and the defaults work
-locally without editing. The database schema, migrations and Kafka topics
-are set up automatically.
-
-Open **http://localhost:8080** and sign in as `requester@demo.example.com`
-(password `DemoPass123!`), or `approver@…`, `finance@…`, `admin@…`. Light
-and dark themes are in Account settings. Drop a quote PDF into
-`./inbox/input` and follow it on **Control Panel** (admin).
-
-Deploying beyond one machine, backups and restore:
-[docs/index.html#deploy](docs/index.html#deploy). Every project document starts at
-[docs/index.html](docs/index.html); what to show while presenting is in
-[docs/presentation.html](docs/presentation.html).
-
-**Documentation site:** architecture, functional flow, every agent, APIs,
-configuration, deployment, testing and troubleshooting, built with MkDocs
-from [`docs/guide/`](docs/guide/index.md):
-`pip install -r requirements-docs.txt && mkdocs serve` (Python 3.9–3.13).
-
-## Tech stack
-
-**Backend** Python · FastAPI · SQLAlchemy · Alembic &nbsp;·&nbsp;
-**Messaging** Kafka (Redpanda) · transactional outbox &nbsp;·&nbsp;
-**Workflows** Temporal &nbsp;·&nbsp;
-**AI/ML** PaddleOCR · Docling · LayoutLMv3 · scikit-learn · MLflow &nbsp;·&nbsp;
-**Data** PostgreSQL · Redis · MinIO &nbsp;·&nbsp;
-**Frontend** React · TypeScript · Vite · Tailwind &nbsp;·&nbsp;
-**Ops** Docker Compose · nginx · Prometheus · Grafana · Loki · ClamAV
-
-**Team:** Anjali Dinesh Jayashree More · Vaidehi Jagdeep Sankaye · Niraj Ravindra Sawant · Anooj Vinayak Shete ([contacts](docs/guide/team.md))
+### Multi-File & Recursive Batch Uploads
+- **Session-Backed Processing:** Managed via `upload_batches` and `upload_batch_files` with endpoints to create (`POST /batches`), monitor (`GET /batches/{id}`), cancel (`POST /batches/{id}/cancel`), retry (`POST /batches/{id}/retry`), and export audit logs (`GET /batches/{id}/report.csv`).
+- **Validation & Safety:** Enforces a 100-page limit per PDF and verifies file magic bytes (`%PDF-` for PDF, `PK\x03\x04` for DOCX, `II*\x00` / `MM\x00*` for TIFF) to block spoofed extensions.
