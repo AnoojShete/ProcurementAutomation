@@ -4,7 +4,7 @@ Every rule on the Business Rules page (`/app/business-rules`, admin): what it ch
 
 Rules are read through `shared/rules_engine.get_rule` (cached 5 min, refreshed on `business_rule.updated`); each read has a fallback used when auth-service is unreachable. Tests: `services/<service>/tests/test_rules_wiring.py::test_<rule key with _>` — each sets the rule to two values and checks the behaviour differs.
 
-**Enforced: 78** · **Not enforced: 10** (listed at the end — editing them has no effect until the feature exists).
+**Enforced: 79** · **Not enforced: 10** (listed at the end — editing them has no effect until the feature exists).
 
 | Rule | Default | What it changes | Read in | Test |
 |---|---|---|---|---|
@@ -36,6 +36,7 @@ Rules are read through `shared/rules_engine.get_rule` (cached 5 min, refreshed o
 | `budget.over_budget_requires_finance_approval` | `true` | A request that would exceed its budget gets a finance approval step | approval-inventory-agent: budget_service.py | `approval-inventory-agent` · `test_budget_over_budget_requires_finance_approval` |
 | `budget.warning_threshold_pct` | `0.8` | A request that takes its budget past this share is marked *warning* and publishes budget.threshold_crossed | approval-inventory-agent: budget_service.py | `approval-inventory-agent` · `test_budget_warning_threshold_pct` |
 | `catalog.preapproved_max_inr` | `0` | Catalog-only requests up to this amount skip the manager step (0 = off); finance steps from budget or vendor-risk rules stay | approval-inventory-agent: catalog_service.py | `approval-inventory-agent` · `test_catalog_preapproved_max_inr` |
+| `contract.auto_send_max_amount` | `50000` | Largest contract (INR, the request's amount) sent for signature automatically after approval; a larger one stays a draft with the reason shown, for finance to review and send (0 = no limit) | contract-risk-agent: contract_service.py | `contract-risk-agent` · `test_contract_auto_send_max_amount` |
 | `contract.auto_send_scope` | `"all"` | Which approved requests get their contract sent for signature automatically: "all" or "drop_folder" (only quotes dropped in the inbox folder) | contract-risk-agent: contract_service.py | `contract-risk-agent` · `test_contract_auto_send_scope` |
 | `contract.auto_sign_allow_email_channel` | `true` | Contracts approved from an email link may also be signed under a mandate | contract-risk-agent: kafka/consumer.py | `contract-risk-agent` · `test_contract_auto_sign_allow_email_channel` |
 | `contract.auto_sign_enabled` | `false` | Sign a contract automatically when finance gives the final approval in bulk or from email and holds an active signing mandate | contract-risk-agent: kafka/consumer.py, approval-inventory-agent: bulk_service.py, email_action.py | `contract-risk-agent` · `test_contract_auto_sign_enabled` |

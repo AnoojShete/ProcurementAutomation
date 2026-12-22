@@ -156,9 +156,14 @@ in `docs/readmeforme.md` (Research experiment).
   single-file bind mount keeps the old inode, and `nginx -s reload` finds no
   config — use `docker compose restart nginx`.
 - **Gateway rate limits** (per IP): login/register/verify/reset/change
-  30/min burst 20, forgot-password/resend 6/min. Running e2e suites back to
-  back trips them — wait a minute between suites. `auth_flows.py` waits out
-  `rate_limited` 429s itself.
+  30/min burst 20, forgot-password/resend 6/min; every other `/api/` call
+  10/s burst 200; assistant questions (POST `/api/chat/…`) 20/min; uploads
+  30/min. Running e2e suites back to back trips them — wait a minute between
+  suites. `auth_flows.py` waits out `rate_limited` 429s itself. A location
+  that sets its own `limit_req` loses the inherited one, so repeat
+  `zone=api_general` there. Never add a regex `map` to nginx.conf: running
+  it resets `$1`, which the `/api/auth/(…)` and `/api/vendors/(…)` locations
+  forward (it broke login once; a root test refuses it).
 - **e2e suites leave test data** ("E2E Test Vendor", "Zenith Test Systems…",
   `happy_invoice.pdf`) in whatever stack they run against. Before a demo,
   `./scripts/reset-demo.sh` (it backs up first).
@@ -273,7 +278,9 @@ in `docs/readmeforme.md` (Research experiment).
   turns it into an approval request to the next level (`_ask_next_level`).
 - **Contracts** are generated only after the final approval level
   (`is_final_approval` in contract-risk-agent's consumer): `approval.decided`
-  is published once per level.
+  is published once per level. They are sent for signature automatically only up
+  to `contract.auto_send_max_amount` (₹50,000); larger ones stay drafts with
+  the reason in `auto_send_note`.
 - Snapshot data (the demo SSO log) is scored and counted as of its latest
   event, never "today" — otherwise every licence drifts to "abandoned".
 

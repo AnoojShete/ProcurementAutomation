@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { authApi } from "@/api/auth";
+import { currentChat } from "@/api/chat";
 import { ApiError, endSession, hasSession, setAccessToken, setUnauthorizedHandler } from "@/api/client";
 import type { CurrentUser, ThemePreference } from "@/types/api";
 
@@ -20,6 +21,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     void endSession();
+    currentChat.set(undefined);
     setAccessToken(null);
     setUser(null);
     setStatus("unauthenticated");

@@ -201,3 +201,68 @@ def clarify_vendor(message: str, vendor_names: list[str]) -> Optional[str]:
             shown = ", ".join(hits[:4]) + (f" and {len(hits) - 4} more" if len(hits) > 4 else "")
             return f"Which vendor do you mean: {shown}?"
     return None
+
+
+# ── which invoice? ──────────────────────────────────────────────────────────
+
+@dataclass
+class InvoiceRef:
+    """An invoice the asker may see (documents of type invoice)."""
+    number: Optional[str]
+    vendor: Optional[str]
+    total: Optional[float]
+    currency: Optional[str]
+    date: Optional[str]          # dd Mon yyyy, as shown
+    doc_id: str
+
+    def label(self) -> str:
+        money = (f"{'₹' if (self.currency or 'INR').upper() == 'INR' else (self.currency or '') + ' '}"
+                 f"{self.total:,.2f}") if self.total is not None else None
+        parts = [self.number or f"DOC-{self.doc_id[:8]}", self.vendor or "vendor unknown", money, self.date]
+        return " · ".join(p for p in parts if p)
+
+
+# One particular invoice, not invoices in general: "the invoice", "my
+# invoice", "status of this invoice", "invoice amount". Plural questions
+# ("my invoices", "invoices over budget") are left to retrieval.
+_ONE_INVOICE = re.compile(
+    r"\b(the|this|that|my|our)\s+(?:\w+\s+)?invoice\b|\binvoice('s)?\s+(status|amount|total|due|date|number|"
+    r"payment|details?)\b", re.I)
+_LATEST = re.compile(r"\b(latest|last|most recent|newest|recent|previous|first|oldest)\b", re.I)
+_DOC_REF = re.compile(r"\bDOC-[0-9a-f]{4,}\b", re.I)
+_AMOUNT = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w.])")
+SHOWN_INVOICES = 5
+
+
+def clarify_invoice(message: str, invoices: list[InvoiceRef]) -> Optional[str]:
+    """A clarifying question when the message asks about one invoice without
+    saying which, and the asker can see more than one. Says nothing when the
+    message names an invoice number, a vendor of one of them, an amount, a
+    DOC- id, or "latest/last" (an order that picks one)."""
+    text = message or ""
+    if len(invoices) < 2 or not _ONE_INVOICE.search(text) or _LATEST.search(text) or _DOC_REF.search(text):
+        return None
+    lowered = text.lower()
+    for inv in invoices:
+        if inv.number and re.search(rf"(?<![\w-]){re.escape(inv.number.lower())}(?![\w-])", lowered):
+            return None
+        if inv.vendor and len(inv.vendor) >= 3 and inv.vendor.lower() in lowered:
+            return None
+        if inv.vendor and any(len(w) >= 4 and re.search(rf"\b{re.escape(w.lower())}\b", lowered)
+                              for w in re.findall(r"[A-Za-z][A-Za-z0-9&-]+", inv.vendor)
+                              if w.lower() not in ("private", "limited", "india", "solutions", "systems",
+                                                   "technologies", "services", "corp", "corporation")):
+            return None
+    for raw in _AMOUNT.findall(text):
+        try:
+            value = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        if any(inv.total is not None and abs(inv.total - value) < 1 for inv in invoices):
+            return None
+    shown = invoices[:SHOWN_INVOICES]
+    more = len(invoices) - len(shown)
+    lines = "\n".join(f"- {inv.label()}" for inv in shown)
+    tail = f"\n\n…and {more} more." if more > 0 else ""
+    return (f"Which invoice do you mean? You can see {len(invoices)}; the most recent are:\n\n{lines}{tail}\n\n"
+            "Reply with the invoice number or the vendor's name.")

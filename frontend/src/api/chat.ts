@@ -12,6 +12,44 @@ export interface ChatResponse {
   history: ChatMessage[];
 }
 
+export interface ChatSessionSummary {
+  id: string;
+  title: string | null;
+  updated_at: string | null;
+}
+
+export interface ChatSessionDetail extends ChatSessionSummary {
+  messages: ChatMessage[];
+}
+
+// The open chat's id survives a page reload in this tab (sessionStorage:
+// gone when the tab closes, and cleared on sign-out). The server only
+// returns a chat to the person who started it.
+const CURRENT_KEY = "chat.currentSession";
+
+export const currentChat = {
+  get: (): string | undefined => sessionStorage.getItem(CURRENT_KEY) ?? undefined,
+  set: (id: string | undefined) => {
+    if (id) sessionStorage.setItem(CURRENT_KEY, id);
+    else sessionStorage.removeItem(CURRENT_KEY);
+  },
+};
+
+// The chat endpoints answer without the { data } envelope.
+const unwrap = <T,>(res: unknown): T => ((res as { data?: T })?.data ?? res) as T;
+
+export async function listChats(): Promise<ChatSessionSummary[]> {
+  return unwrap<ChatSessionSummary[]>(await api.get("/chat/sessions"));
+}
+
+export async function getChat(id: string): Promise<ChatSessionDetail> {
+  return unwrap<ChatSessionDetail>(await api.get(`/chat/sessions/${encodeURIComponent(id)}`));
+}
+
+export async function deleteChat(id: string): Promise<void> {
+  await api.request(`/chat/sessions/${encodeURIComponent(id)}`, "DELETE");
+}
+
 export async function sendMessage(message: string, sessionId?: string): Promise<ChatResponse> {
   const response = await api.post<any>("/chat/", {
     message,

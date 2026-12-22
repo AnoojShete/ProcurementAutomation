@@ -78,6 +78,34 @@ def test_contract_auto_send_scope(rule):
     assert _auto_send() == "already_tried"   # got past the scope check
 
 
+def _auto_send_amount(amount):
+    """auto_send_for_signature for a never-tried draft of `amount` (INR);
+    the send itself is stubbed out."""
+    from app.services import contract_service
+    db = AsyncMock()
+    db.execute.return_value = MagicMock(first=MagicMock(return_value=None))
+    contract = SimpleNamespace(id="c-1", status="draft", purchase_request_id="r-1", vendor_id=None)
+    with patch.object(contract_service.settings, "esign_auto_send", True), \
+            patch.object(contract_service, "_contract_amount", AsyncMock(return_value=amount)), \
+            patch.object(contract_service, "write_audit_log", AsyncMock()), \
+            patch.object(contract_service, "documenso_enabled", lambda: False), \
+            patch.object(contract_service.settings, "esign_auto_provider", "builtin"), \
+            patch.object(contract_service, "send_for_signature", AsyncMock()):
+        return run(contract_service.auto_send_for_signature(db, None, contract))
+
+
+def test_contract_auto_send_max_amount(rule):
+    rule("contract.auto_send_scope", "all")
+    rule("contract.auto_send_max_amount", 50000)
+    assert _auto_send_amount(80000) == "above_limit"
+    assert _auto_send_amount(None) == "above_limit"      # unknown amount: a person looks
+    assert _auto_send_amount(40000) != "above_limit"
+    rule("contract.auto_send_max_amount", 100000)
+    assert _auto_send_amount(80000) != "above_limit"
+    rule("contract.auto_send_max_amount", 0)             # no limit
+    assert _auto_send_amount(10_000_000) != "above_limit"
+
+
 def _signature_reminders_sent():
     from app.services import reminder_sweep
     now = datetime(2026, 10, 16, 12, tzinfo=timezone.utc)

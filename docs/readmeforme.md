@@ -731,7 +731,9 @@ run.sh, install.sh, Makefile, docker-compose.yml, docker-compose.override.yml, .
 - **Lockout**: 5 wrong passwords for an address in 15 min lock it for
   15 min (tracked for unknown addresses too). Gateway rate limits: 30/min
   per IP on login / register / verify / reset / change-password, 6/min on
-  forgot-password / resend.
+  forgot-password / resend; every other API call 10/s (burst 200),
+  assistant questions 20/min, uploads 30/min, 100 open connections
+  (`infra/nginx/nginx.conf`, SEC-2).
 - **Sessions**: access token (15 min) in memory; refresh token (7 days) in
   an httpOnly, SameSite=Strict cookie scoped to `/api/auth`, with
   double-submit CSRF on refresh and logout. Refresh tokens carry the
@@ -1057,8 +1059,8 @@ work).
 
 - **502 from the gateway after rebuilding a service**: nginx caches upstream
   addresses at boot — `docker compose restart nginx`.
-- **429 "Too many requests from your network"**: gateway rate limit on auth
-  endpoints; wait a minute.
+- **429 "Too many requests from your network"**: a gateway rate limit (auth
+  endpoints, the assistant, uploads, or any API call past 10/s); wait a minute.
 - **429 "Too many failed sign-in attempts"**: account lockout; wait 15 min or
   reset the password.
 - **Sign-up returns 503**: the breached-password service is unreachable (no

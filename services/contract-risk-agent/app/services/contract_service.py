@@ -418,6 +418,30 @@ async def was_sent_automatically(db: AsyncSession, contract_id: str) -> bool:
     return bool((payload or {}).get("automatic"))
 
 
+async def auto_send_note(db: AsyncSession, contract_id: str) -> Optional[str]:
+    """Why a draft wasn't sent automatically (its latest auto_send_skipped /
+    auto_send_failed reason), or None."""
+    payload = (await db.execute(
+        select(AuditLog.payload).where(
+            AuditLog.entity_id == contract_id,
+            AuditLog.action.in_(["auto_send_skipped", "auto_send_failed"]),
+        ).order_by(AuditLog.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    return (payload or {}).get("reason") if payload is not None else None
+
+
+def auto_send_max_amount() -> float:
+    """Business rule contract.auto_send_max_amount: the largest contract
+    (INR, the request's amount) sent for signature with no one involved;
+    a larger one waits as a draft for finance to review and send. 0 = no
+    limit."""
+    from shared.rules_engine import get_rule
+    try:
+        return max(float(get_rule("contract.auto_send_max_amount", fallback=50000.0)), 0.0)
+    except (TypeError, ValueError):
+        return 50000.0
+
+
 def auto_send_scope() -> str:
     """Business rule contract.auto_send_scope: "all" approved requests
     (default) or only "drop_folder" quotes."""
@@ -429,7 +453,9 @@ def auto_send_scope() -> str:
 async def auto_send_for_signature(db: AsyncSession, kafka_producer, contract: Contract) -> str:
     """After approval: send the freshly generated contract for signature
     once, with no clicks. Returns what happened. Applies to every approved
-    request, or only drop-folder quotes (rule contract.auto_send_scope).
+    request, or only drop-folder quotes (rule contract.auto_send_scope),
+    up to contract.auto_send_max_amount; a larger contract stays a draft
+    for finance to review and send.
 
     Once: only a draft that has never been sent or tried is sent, so a
     redelivered approval.decided never emails the signer twice. A send
@@ -449,6 +475,19 @@ async def auto_send_for_signature(db: AsyncSession, kafka_producer, contract: Co
     )).first()
     if tried:
         return "already_tried"
+
+    limit = auto_send_max_amount()
+    if limit > 0:
+        amount = await _contract_amount(db, contract)
+        if amount is None or amount > limit:
+            shown = f"₹{amount:,.0f}" if amount is not None else "an unknown amount"
+            await write_audit_log(db, "contract", contract_id, "auto_send_skipped", {
+                "reason": f"{shown} is above the ₹{limit:,.0f} limit for sending contracts automatically "
+                          "(business rule Contract Auto-Send Max Amount); review the draft, then send it for signature",
+                "amount": amount, "limit": limit,
+            })
+            await db.commit()
+            return "above_limit"
 
     if documenso_enabled():
         # Both parties sign (signing_service): the company's authorised

@@ -1,7 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { Drawer } from "./Drawer";
-import { sendMessage, sendMessageStream, type ChatMessage } from "@/api/chat";
-import { ArrowUp, Sparkles, MessageSquarePlus, Copy, Check, RotateCcw, FileText, Inbox, KeyRound, ShieldCheck } from "lucide-react";
+import {
+  currentChat, deleteChat, getChat, listChats, sendMessage, sendMessageStream,
+  type ChatMessage, type ChatSessionSummary,
+} from "@/api/chat";
+import { ApiError } from "@/api/client";
+import { formatDateTime } from "@/lib/format";
+import { ArrowUp, Sparkles, MessageSquarePlus, Copy, Check, RotateCcw, FileText, Inbox, KeyRound, ShieldCheck, History, Trash2 } from "lucide-react";
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -83,7 +88,11 @@ function AssistantReply({ content, onRetry }: { content: string; onRetry?: () =>
 export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
-  const [sessionId, setSessionId] = useState<string | undefined>();
+  const [sessionId, setSessionIdState] = useState<string | undefined>(() => currentChat.get());
+  // Past chats view: null = showing the conversation.
+  const [pastChats, setPastChats] = useState<ChatSessionSummary[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const restoredRef = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -105,9 +114,67 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
 
   useEffect(() => { if (open) inputRef.current?.focus(); }, [open]);
 
+  // Remember the open chat for this tab, so a page reload doesn't lose it.
+  const setSessionId = (id: string | undefined) => {
+    setSessionIdState(id);
+    currentChat.set(id);
+  };
+
+  const openChat = async (id: string) => {
+    setHistoryError("");
+    try {
+      const chat = await getChat(id);
+      setSessionId(chat.id);
+      setMessages(chat.messages);
+      setPastChats(null);
+    } catch (e) {
+      // Deleted, or not this person's: start fresh rather than show an error.
+      if (e instanceof ApiError && e.status === 404) {
+        if (id === sessionId) setSessionId(undefined);
+        setMessages([]);
+        setPastChats((prev) => prev && prev.filter((c) => c.id !== id));
+      } else {
+        setHistoryError("Couldn't load that chat. Try again.");
+      }
+    }
+  };
+
+  // First time the drawer opens after a reload: bring back the chat.
+  useEffect(() => {
+    if (!open || restoredRef.current) return;
+    restoredRef.current = true;
+    if (sessionId && messages.length === 0) void openChat(sessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const showPastChats = async () => {
+    setHistoryError("");
+    try {
+      setPastChats(await listChats());
+    } catch {
+      setPastChats([]);
+      setHistoryError("Couldn't load your past chats.");
+    }
+  };
+
+  const removeChat = async (id: string) => {
+    setHistoryError("");
+    try {
+      await deleteChat(id);
+      setPastChats((prev) => prev && prev.filter((c) => c.id !== id));
+      if (id === sessionId) {
+        setSessionId(undefined);
+        setMessages([]);
+      }
+    } catch {
+      setHistoryError("Couldn't delete that chat.");
+    }
+  };
+
   const handleSend = async (text: string) => {
     if (!text.trim() || isLoading) return;
     setInput("");
+    setPastChats(null);
 
     setMessages((prev) => [...prev, { role: "user", content: text }]);
     setIsLoading(true);
@@ -126,7 +193,9 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
         setSessionId(res.session_id);
         const displayHistory = res.history.filter((m) => m.role === "user" || m.role === "assistant");
         setMessages(displayHistory);
-      } catch {
+      } catch (e) {
+        // The chat was deleted (e.g. in another tab): the next message starts a new one.
+        if (e instanceof ApiError && e.status === 404) setSessionId(undefined);
         setMessages((prev) => [...prev, { role: "assistant", content: ERROR_REPLY }]);
       }
     } finally {
@@ -145,6 +214,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   };
 
   const handleClearChat = () => {
+    setPastChats(null);
     setMessages([]);
     setSessionId(undefined);
     setInput("");
@@ -158,22 +228,66 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
       <div className="flex h-full flex-col bg-paper">
 
         {/* Toolbar */}
-        <div className="flex items-center justify-between border-b border-rule bg-sheet px-4 py-2">
-          <span className="flex items-center gap-2 text-caption text-ink-2">
-            <span className="size-2 rounded-full bg-done" aria-hidden="true" />
-            Answers from your procurement records
+        <div className="flex items-center justify-between gap-2 border-b border-rule bg-sheet px-4 py-2">
+          <span className="flex min-w-0 items-center gap-2 text-caption text-ink-2">
+            <span className="size-2 shrink-0 rounded-full bg-done" aria-hidden="true" />
+            <span className="truncate">Answers from your procurement records</span>
           </span>
+          <div className="flex shrink-0 items-center gap-1">
+          <button
+            onClick={() => (pastChats ? setPastChats(null) : void showPastChats())}
+            disabled={isLoading}
+            aria-pressed={pastChats !== null}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-caption font-medium text-ink-2 transition-colors hover:bg-sheet-sunk hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+            title="Your earlier chats"
+          >
+            <History className="size-3.5" /> {pastChats ? "Back to chat" : "Past chats"}
+          </button>
           <button
             onClick={handleClearChat}
-            disabled={messages.length === 0 || isLoading}
-            className="inline-flex items-center gap-1 rounded px-2 py-1 text-caption font-medium text-ink-2 transition-colors hover:bg-sheet-sunk hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+            disabled={(messages.length === 0 && !pastChats) || isLoading}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-caption font-medium text-ink-2 transition-colors hover:bg-sheet-sunk hover:text-ink disabled:pointer-events-none disabled:opacity-40"
             title="Start a new chat"
           >
             <MessageSquarePlus className="size-3.5" /> New chat
           </button>
+          </div>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5" role="log" aria-live="polite">
+        {pastChats !== null && (
+          <div className="flex-1 overflow-y-auto px-4 py-4">
+            {historyError && <p className="mb-2 text-caption text-danger">{historyError}</p>}
+            {pastChats.length === 0 && !historyError && (
+              <p className="text-body text-ink-2">No past chats yet.</p>
+            )}
+            <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">
+              {pastChats.map((c) => (
+                <li key={c.id} className="flex items-center gap-2 px-3 py-2">
+                  <button
+                    onClick={() => void openChat(c.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <span className={`block truncate text-body ${c.id === sessionId ? "font-semibold text-ink" : "text-ink"}`}>
+                      {c.title || "Untitled chat"}
+                    </span>
+                    {c.updated_at && <span className="text-caption text-ink-3">{formatDateTime(c.updated_at)}</span>}
+                  </button>
+                  <button
+                    onClick={() => void removeChat(c.id)}
+                    aria-label={`Delete chat ${c.title ?? ""}`}
+                    title="Delete this chat"
+                    className="rounded p-1 text-ink-3 hover:bg-sheet-sunk hover:text-danger"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className={`flex-1 space-y-4 overflow-y-auto px-4 py-5 ${pastChats !== null ? "hidden" : ""}`} role="log" aria-live="polite">
+          {historyError && pastChats === null && <p className="text-caption text-danger">{historyError}</p>}
           {messages.length === 0 && (
             <div className="flex h-full flex-col justify-center animate-fade-in">
               <div className="mb-3 flex size-10 items-center justify-center rounded-lg bg-accent-tint text-accent">
@@ -259,6 +373,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
                   handleSend(input);
                 }
               }}
+              maxLength={2000} /* chatbot-agent MAX_MESSAGE_CHARS */
               placeholder="Ask a question…"
               aria-label="Message"
               className="max-h-32 flex-1 resize-none bg-transparent py-1.5 text-body text-ink placeholder:text-ink-3 focus:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"

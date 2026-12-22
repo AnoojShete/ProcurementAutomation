@@ -4,6 +4,7 @@ import asyncio
 from app.database import init_db, async_session_factory
 from app.api import health, chat
 from app.services.indexer import run_sweeps
+from shared.http.error_handlers import register_error_handlers
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -14,5 +15,6 @@ async def lifespan(app: FastAPI):
     index_task.cancel()
 
 app = FastAPI(title="Chatbot Agent", lifespan=lifespan)
+register_error_handlers(app)
 app.include_router(health.router)
 app.include_router(chat.router, prefix="/chat", tags=["Chat"])

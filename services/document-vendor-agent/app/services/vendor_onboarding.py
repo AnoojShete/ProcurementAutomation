@@ -7,7 +7,10 @@ anything is saved:
                     GSTIN (format + check digit), malformed / unknown IFSC,
                     bad email / phone / account number
   warnings (confirm): a look-alike name (could be an impostor), no GSTIN,
-                    IFSC lookup unavailable right now
+                    IFSC lookup unavailable right now, and the impostor
+                    checks in vendor_genuineness.py (free mailbox, email
+                    vs website domain, look-alike domain, bank account
+                    already on another vendor; a throwaway mailbox blocks)
 Bank details are never written straight onto the vendor: they go through
 the existing two-person verification (vendor_payment_service), so a second
 person confirms them before the vendor can be paid.
@@ -25,6 +28,7 @@ from app.config import load_vendor_matching_config
 from app.models import Vendor
 from app.services.audit import write_audit_log
 from app.services.gstin_service import validate_gstin_offline
+from app.services import vendor_genuineness as genuine
 from app.services.vendor_matching import normalize_vendor_name
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
@@ -166,6 +170,13 @@ async def validate_profile(db, profile: VendorProfile, check_ifsc=None) -> Profi
             c.warnings.append({"code": "lookalike", "field": "name", "vendor_id": str(closest.id),
                                "message": f"Looks like “{closest.name}” ({score:.0f}% similar) — "
                                           "check it isn't an impostor before onboarding."})
+    errors, warnings = genuine.email_checks(p.contact_email, p.website, p.gstin)
+    c.errors += errors
+    c.warnings += warnings
+    c.warnings += genuine.lookalike_domains(
+        [genuine.registrable_domain(p.website), genuine.registrable_domain(p.contact_email)], existing)
+    if p.bank_account_number and _ACCOUNT.match(p.bank_account_number):
+        c.warnings += genuine.bank_account_warning(await genuine.bank_account_owners(db, p.bank_account_number))
     if p.routing_code and _IFSC.match(p.routing_code) and check_ifsc is not None:
         result = await check_ifsc(p.routing_code)
         status = getattr(result.status, "value", result.status)
@@ -179,7 +190,7 @@ async def validate_profile(db, profile: VendorProfile, check_ifsc=None) -> Profi
 
 
 def required_confirmations(check: ProfileCheck) -> set:
-    return {w["code"] for w in check.warnings if w["code"] in ("lookalike", "no_gstin")}
+    return {w["code"] for w in check.warnings if w["code"] in ("lookalike", "no_gstin", *genuine.CONFIRMABLE)}
 
 
 async def onboard_vendor(db, kafka_producer, profile: VendorProfile, onboarded_by: str,

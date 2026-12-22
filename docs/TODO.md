@@ -222,7 +222,7 @@ evidence for FR/BR items are in Part B under the same ID.
 | FEAT-3 | Sourcing: IT catalog, RFQs, vendor scorecards, partial goods receipts (feature expansion Phase 3) | COMPLETE (Oct 20: catalog with agreed prices, expiry and optional pre-approval (`catalog.preapproved_max_inr`), seat add-ons that add licence seats on receipt; RFQs with sealed quotes, quotes linked from the pipeline by `RFQ-` reference, weighted comparison (`sourcing.default_criteria`), rounds and award into a purchase request; advisory RFQ note above `sourcing.rfq_required_above_inr`; partial receipts with asset tags and status `partially_received`; invoices checked against received quantity (`invoice.match_against_received`); vendor scorecard; 4 rules (migration `0017`), contract-risk Alembic `0009`; `tests/e2e/sourcing_flow.py` 69/69) | P1 | — | approval-inventory-agent `catalog_service.py`, `sourcing_service.py`, `receipt_service.py`; contract-risk `scorecard.py`; frontend `pages/sourcing/*`, `components/approvals/{Catalog,Sourcing,Receipt}Actions.tsx` | Seat add-on adds seats; expired price can't be ordered; 50 invoiced / 30 received → variance; sealed amounts hidden from every role | Core |
 | FEAT-4 | Indian GST and TDS compliance (feature expansion Phase 4) | COMPLETE (Oct 21: GST check of every invoice as pipeline stage `tax_agent`: supplier/buyer GSTIN, CGST + SGST within the state or IGST between states, rate by HSN/SAC (`gst_rates`), taxable + GST = total, signed e-invoice QR verified offline and compared; foreign SaaS → reverse charge with GST payable; a problem forces review and publishes `invoice.tax_flagged` without touching the confidence score; GSTR-2B upload and reconciliation; TDS worked out when an invoice is booked (`tds_sections`, vendor PAN / section / lower-deduction certificate, thresholds per financial year) with net payable; MSME 45-day deadlines and "paid at the bank"; 7 rules (migration `0019`); `tests/e2e/gst_flow.py` 44/44) | P1 | — | document-vendor-agent `tax_extraction.py`, `einvoice.py`, `tax_check.py`, `gstr2b.py`, `api/gst.py`; approval-inventory-agent `tds_service.py`, `api/tds.py`; frontend `pages/finance/GstPage.tsx`, `components/documents/{TaxCheckSection,GstActions}.tsx`, `components/approvals/TdsActions.tsx` | Intra-state invoice with IGST flagged, correct split passes; USD SaaS → reverse charge; valid QR verifies, altered total fails; 2B lists a missing invoice | Core |
 | FEAT-4a | GST/TDS values need a chartered accountant's confirmation; the real IRP public key for production (`EINVOICE_PUBLIC_KEY`); TDS for non-residents (s. 195), 2B credit/debit notes, an e-mail for `invoice.tax_flagged` (Anooj) | PENDING (decisions / owner) | P2 | finance lead, Anooj | `gst_rates`, `tds_sections`, rules `gst.*`, `tds.*`, `msme.*` | Rates confirmed; key configured; scope decided | Core |
-| APPR-1 | A multi-level request gets its contract after the **first** approval: the approval workflow (and the direct fallback) publishes `approval.decided` `approved` at every level, and contract-risk generates and sends a contract on any `approved` (found Oct 20 by the obligation e2e: manager approved, finance pending, contract already out) | PENDING (decision: contract-risk only acts on the last level of the chain, or approval publishes a final flag / a separate event) | P1 | user | approval-inventory-agent `workflows/approval_workflow.py`, `approval_service._process_decision_direct`; contract-risk `kafka/consumer.py` | No contract until the last level approves; test for a two-level chain | Core |
+| APPR-1 | A multi-level request gets its contract after the **first** approval: the approval workflow (and the direct fallback) publishes `approval.decided` `approved` at every level, and contract-risk generates and sends a contract on any `approved` (found Oct 20 by the obligation e2e: manager approved, finance pending, contract already out) | FIXED Oct 21 (`eb04928`): contract-risk acts only on the last level (`is_final_approval` in `kafka/consumer.py`, test in `test_contract_documents.py`); register updated Dec 22 | P1 | — | approval-inventory-agent `workflows/approval_workflow.py`, `approval_service._process_decision_direct`; contract-risk `kafka/consumer.py` | No contract until the last level approves; test for a two-level chain | Core |
 | CHAT-1 | Merge `chatbot2` (Anooj's RAG start) and make the assistant answer from the platform's records | COMPLETE (Oct 21). As merged it answered nothing: the endpoint still called the old function signature (every reply was the error message), Postgres had no pgvector, the embedding model wasn't pulled, the backfill read a field no document has (0 chunks) and wasn't in the image, and search had no access control. Now: Postgres `pgvector/pgvector:0.8.1-pg16-trixie`; index of contract clauses, documents, rules, requests, vendors, licences, budgets and totals kept current every minute; per-chunk access (staff / owner / all), bank details masked; retrieve-then-generate with citations, no function tools; eval 16/16 on three runs (`tests/e2e/chatbot_eval.py`) | P1 | — | chatbot-agent `indexer.py`, `rag_service.py`, `llm_client.py` | Grounded, cited answers; requester can't retrieve others' data; "not found" instead of guesses | Core |
 | CHAT-2 | Assistant: intent and conversation failures ("Are there any SaaS license anomalies?" answered with a raw rule value; "hi" got a canned line; "like what" searched with the previous message; "sure procurement is easy like vendors" looked up a vendor named "sure procurement") | COMPLETE (Oct 21: intent step before retrieval (`intent.py`: greeting, capabilities, examples, small talk, topic-only clarifying question, ambiguous vendor name → "which one?"); licence anomalies answered from live scores with criteria, the 0.39 threshold from its rule, closest licences and next steps (`topics.py`); rules indexed in plain words; prompt's "no record" rule limited to real names; follow-ups not merged after a greeting. 51 new tests (each fix reverted once: tests fail); live eval 20/20 incl. the four regressions) | P1 | — | chatbot-agent `intent.py`, `topics.py`, `llm_client.py`, `indexer.py` | The four cases and their edge cases answered naturally | Core |
 | DOCS-1 | Documentation: one dashboard for everything a person reads; fewer files | COMPLETE (Oct 23: split into `docs/index.html` (team) and `docs/presentation.html` (Project status, Vendor risk, Slides), one shell with a left sidebar and icons; Showcase and 5-minute demo merged; Research its own tab; redesigned Overview; risk page visual; fixed in-page links loading the dashboard into the frame (repeated navbar). Oct 21: `docs/index.html` is the only HTML file in docs/: a dashboard with nine tabs (Overview, Project status, Showcase, 5-minute demo, Demo script, Vendor risk, Codebase guide, Deployment, Competitors), each page kept whole in a template and rendered in its own frame; links between pages switch tabs; deep links `index.html#risk/findings`. Tool `scripts/docs_dashboard.py` (list / extract / put / build); `demo_scenarios.py` writes its tab; `tests/test_docs_dashboard.py` (13). Removed: eight separate HTML pages (now tabs), risk-model.md, results/risk-model.md, risk-merge-review.md, presentation-outline, roadmap-implementation-prompt, three UI working notes; architecture, model-routing, notifications and testing-strategy folded into readmeforme.md appendices. docs/ went from 32 files to 10 (plus image and result folders)) | P2 | — | `docs/index.html`, `scripts/docs_dashboard.py` | One place to start; no stale files | Docs |
@@ -260,6 +260,13 @@ evidence for FR/BR items are in Part B under the same ID.
 | RISK-11 | Provisional scores swung to either end; provisional tag cluttered tables; missing info could only be filled on the full scorecard | DONE Oct 31 (owner): `engine.py` holds a provisional score toward Medium's midpoint (37) by the share of the scorecard still open, never below the points found (`reweighted_points` keeps the old figure; headline says so). Tables show the band only; vendor, contract and request pages keep the provisional tag (`RiskBadge showProvisional`). Vendor page shows the Data needed blanks (`/risk` returns `data_needed`) with upload links for financials and incorporation. Red team 33/33 (4 expectations moved, e.g. ADDA Low to Medium); new test fails without the adjustment. Re-scored live: provisional scores now 18 to 52 (were 3 to 57) | P1 | — | contract-risk `scorecard/engine.py`, `api/vendors.py`; `Badge.tsx`, `VendorDetailPage.tsx`, `VendorDataNeeded.tsx` | Provisional score not extreme; blanks on the vendor page | Core |
 | DB-1 | Temporal held ~72 of Postgres's 100 connections; a second document worker and the auth test suite hit "too many clients", and in-flight documents waited for the 5-minute stranded sweep | FIXED Oct 29 (`SQL_MAX_CONNS=10`, `SQL_MAX_IDLE_CONNS=2` on temporal: 100 → 40 connections; auth 116/116, budget_flow 30/30) | P1 | — | `docker-compose.yml` | Connections well under the limit with all services up | Core |
 | ESIGN-1 | Legal two-party signing on the platform's own pages (owner, 30 Oct: Documenso, embedded) | DONE Oct 30: self-hosted Documenso v2.20.0 in the stack (`documenso` service, own database, seals with `secrets/documenso/cert.p12`); `scripts/documenso_setup.py` makes the account, API token and webhook. A contract goes out as one envelope, company signatory then vendor, fields placed over the PDF's signature lines (`contract_pdf.SignatureSlot`), no Documenso emails. The company signs in Documenso's frame on the contract page (only the named signatory; vendor risk checked and acknowledged at send and at signing); the webhook records it and emails the vendor a `/sign#token=` link (only the SHA-256 stored, 30 days, resend replaces it); the vendor signs on the platform's `/sign` page, no account. Both signed = contract signed, signed copy is Documenso's PAdES-sealed PDF with its signing certificate. Decline = back to draft. Auto-send uses it when the vendor has a contact email (company signatory: a finance user). `contract_signers` (Alembic `0015`). Tests: `test_two_party_signing.py` (19; stale envelope, signer check and "completed without both" each fail when reverted), envelope client tests, `tests/e2e/esign_flow.py` 28/28 in a browser. Legal: a simple electronic signature with audit trail (IT Act s.10A contract), not an Aadhaar eSign/DSC signature. Demo switched Oct 31: `tests/e2e/documenso_signing.py` (shared browser steps: send, company signs in the frame, vendor signs from the Mailpit link) drives `demo_5min.py` (5/5, re-recorded; old recording in `.run/backups/`; a failing run no longer replaces it), `ui_flows.py`, `demo_scenarios.py` 1/2/4/6 (28/28 Oct 31; sending to a sanctioned vendor is refused at send, 409 `vendor_blocked`), `showcase_screens.py` and `esign_flow.py`; Showcase, Slides and the MkDocs contract page describe the two-party flow; the old 5-minute step 5 (built-in certificate) is folded into signing, as the acknowledgement now lives in the `signing_opened` audit entry. **Open (owner):** production needs a CA-issued signing certificate, real Documenso secrets and `DOCUMENSO_PUBLIC_URL` (nginx CSP `frame-src`); signing mandates still sign company-only with the built-in e-sign | P1 | — | contract-risk-agent `signing_service.py`, `esign_client.py`, `api/vendor_signing.py`; frontend `contracts/{EmbeddedSigning,DocumensoSignModal}.tsx`, `pages/sign/VendorSigningPage.tsx` | Both parties sign in the platform; signed copy has a digital signature | Core |
+| AUTO-1 | Contracts should be automatic only under a value limit (owner's notes, Dec 22). Generation was already automatic for every approved request; sending had no limit | DONE Dec 22: rule `contract.auto_send_max_amount` (₹50,000, same as `approval.email_action_max_amount` / `risk.petty_threshold`; auth `0024`): up to it a contract is generated and sent with no clicks; above it (or amount unknown) it stays a draft and the contract page / Control Panel say why (`auto_send_note`). See Part B | P1 | — | contract-risk `contract_service.auto_send_for_signature`, `api/contracts.py`; `ContractActions.tsx` | ₹80,000 request waits as a draft with the reason | Core |
+| GDPR-1 | EU (GDPR) compliance for e-mails to vendors and users | PENDING (decision + owner: e-mail automation is Anooj's; scope to agree). Gap list in Part B | P2 | user, Anooj | notification-agent, `shared/mailer.py` | Scope decided | Core |
+| CHAT-3 | Which invoice is the assistant asked about? | DONE Dec 22: a question about one invoice that doesn't say which ("status of my invoice?") gets "Which invoice do you mean?" with the 5 most recent the asker may see (staff all, others their uploads); a number, vendor, amount, DOC- id or "latest" goes straight to retrieval. No model call | P1 | — | chatbot-agent `intent.clarify_invoice`, `llm_client.visible_invoices` | Asks, lists only visible invoices | Core |
+| SEC-2 | API attack defences | DONE Dec 22: gateway limits on all of `/api/` (10/s per IP, burst 200), assistant questions (20/min), uploads (30/min), 100 connections per IP, slow-client timeouts, `server_tokens off`; chat question ≤ 2,000 characters. Found and fixed: **any user could post into (and read back) another user's chat** given its id; a malformed id was a 500. See Part B | P1 | — | `infra/nginx/nginx.conf`; chatbot-agent `api/chat.py`, `schemas.py` | Limits in place; another user's chat is 404 | Core |
+| CHAT-4 | Assistant history in the browser | DONE Dec 22: open chat survives a reload (tab's sessionStorage, cleared at sign-out); "Past chats" lists the user's own chats, opens and deletes them (`GET/DELETE /chat/sessions[/{id}]`) | P1 | — | chatbot-agent `api/chat.py`; `ChatDrawer.tsx`, `api/chat.ts` | Reload keeps the chat; delete removes it | Core |
+| DIAG-1 | Look at ByteByteGo-style diagrams for the architecture and flow figures | PENDING (owner, reference only) | P3 | user | `docs/assets/make_architecture_svg.py`, `functional-flow.mmd` | — | Docs |
+| VEND-2 | Finding genuine vendors (impostors) | DONE Dec 22 (offline checks): at onboarding a throwaway mailbox blocks; a free mailbox, email domain ≠ website domain, a domain that imitates an existing vendor's, and a bank account already on another vendor (live or pending) each need ticking. OPEN: registry checks need paid/authenticated APIs (GST portal name match, MCA company record, penny-drop account-name match, domain age via WHOIS). The bank-detail verifier also sees "already on file for <vendor>" (`account_also_on`, vendor page and Controls queue) | P1 | user (API choice) | document-vendor `vendor_genuineness.py`, `vendor_onboarding.py` | Impostor patterns flagged before onboarding | Core |
 
 ### Testing, deployment and documentation (R3, November)
 
@@ -293,6 +300,11 @@ better vendor-risk model, invoice-fraud detector, counterfactual
 explanations, LLM agent orchestration.
 
 ## A.6 Immediate next actions
+
+**Dec 22 (owner's procurement-automation notes):** AUTO-1, CHAT-3, CHAT-4,
+SEC-2 and VEND-2 (offline part) done and checked live; APPR-1 was already
+fixed. Open: **GDPR-1** scope (decision, with Anooj), **VEND-2** which
+registry API to pay for, **DIAG-1** (reference). Not deployed anywhere.
 
 **Oct 29 phases (after MERGE-4):** Phases 1-3 done the same day (E2E-1,
 PERF-1, VEND-1 data) except the news source: get a Guardian key (RISK-5) or
@@ -1415,6 +1427,72 @@ before any other roadmap item.
   four dashboards in both themes, no page errors; badge 2 → 1 on reading
   one → gone after "Mark all as read", still gone after reload and in a new
   session; Dark chosen in settings applied in a fresh browser.
+
+### Dec 22 — owner's procurement-automation notes
+
+- **AUTO-1 (contracts under a limit).** Generation was already automatic
+  for every approved request (after the last level, `is_final_approval`);
+  sending followed `contract.auto_send_scope` with no amount limit. New rule
+  `contract.auto_send_max_amount` (₹50,000; 0 = no limit): above it, or when
+  the amount is unknown, `auto_send_for_signature` returns `above_limit` and
+  records `auto_send_skipped` with the reason, which the contract page
+  (staff, drafts) and the Control Panel show.
+  *Evidence (Dec 22):* contract-risk 459 passed (`test_contract_auto_send_max_amount`,
+  `test_above_the_amount_limit_stays_a_draft_and_says_why`; disabling the
+  limit fails 2); live: ₹3,894 request sent with no clicks
+  (`invoice_lifecycle.py` 70/71, the 1 is the missing LayoutLMv3 model),
+  ₹80,000 and ₹75,000 two-level requests stayed drafts with the reason;
+  checked in a browser.
+- **GDPR-1 (EU e-mail compliance).** Nothing built yet; e-mail automation is
+  Anooj's. Gaps for an EU vendor or user: a recorded legal basis per contact
+  (contract / legitimate interest for transactional mail; consent for
+  anything else), an unsubscribe link on non-essential mail, a retention
+  period for `notification_log` / Mailpit copies / chat history, erasure and
+  export of a person's data (chat deletion now exists, CHAT-4), where the
+  mail provider stores data (SMTP region, an SCC/DPA if outside the EU), and
+  a breach-notification owner (72 h). Decide which apply to a student
+  prototype before building.
+- **CHAT-3 (which invoice).** `intent.clarify_invoice` runs with the vendor
+  check before retrieval (both reply paths, `clarifying_question`).
+  *Evidence (Dec 22):* chatbot-agent 100 passed (`test_invoice_clarify.py`,
+  22 cases incl. rules questions like "what happens if an invoice is above
+  the PO price?" that must not trigger it; disabling it fails 7); browser:
+  finance asked "What is the status of my invoice?" and got both invoices.
+- **SEC-2 (API attack defences).** Gateway: `api_general` 10 r/s burst 200
+  on every `/api/` location (locations with their own zone repeat it, since
+  nginx drops an inherited `limit_req`), `chat_ask` 20 r/min burst 10 on
+  POSTs, `uploads` 30 r/min burst 20, `static_files` 50 r/s for the app,
+  `limit_conn` 100, header/body timeouts, `server_tokens off`. A first
+  version keyed the API zone with a regex `map`; evaluating it reset `$1`, so
+  `/api/auth/(login|…)` was proxied to `/auth/` and **login returned 404**:
+  caught live, replaced, and `test_nginx_limits_every_api_call_and_the_costly_ones_harder`
+  now refuses a regex map. Chat: the session id in a message was never
+  checked against the sender, so a user with another's id could append to
+  that chat and the plain endpoint returned its history; now 404
+  (`chat_not_found`, same as a missing one), ids must be UUIDs (422), and a
+  question is ≤ 2,000 characters (422; the box has the same cap). CSRF was
+  already covered (double-submit cookie), no CORS (same origin).
+  *Evidence (Dec 22):* root tests 172 passed; chatbot `test_chat_sessions.py`
+  (removing the owner check fails 2); live: finance posting, streaming,
+  reading and deleting the requester's chat all 404; bad id and 2,001
+  characters 422.
+- **CHAT-4 (history).** `GET /chat/sessions` (own, newest first, 50),
+  `GET/DELETE /chat/sessions/{id}`; `updated_at` now kept current. The
+  drawer restores the open chat after a reload and has "Past chats".
+  *Evidence (Dec 22):* browser: reload kept the chat; the list showed it;
+  delete removed it and it didn't come back on reload.
+- **VEND-2 (genuine vendors).** `vendor_genuineness.py`: free / throwaway
+  mailboxes, email vs website domain, look-alike domains (same name part or
+  ≥ 85 % similar to an existing vendor's), bank account on another vendor
+  (live or pending change). Confirmable ones join `required_confirmations`,
+  so the onboarding form shows them as tick boxes (recorded in the audit
+  log). *Evidence (Dec 22):* document-vendor 424 passed
+  (`test_vendor_genuineness.py`; dropping the confirmations fails 1);
+  browser: "Akme Supplies" with acme-corp.co and Acme Corp's account showed
+  both warnings and Onboard stayed disabled. The same check runs where a second
+  person verifies bank details: each pending change lists other vendors
+  already on its new account (`account_also_on`, in `PaymentChangeVerify`,
+  so both the vendor page and Controls → Payment protection show it).
 
 ## P2
 

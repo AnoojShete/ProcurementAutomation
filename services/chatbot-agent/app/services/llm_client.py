@@ -110,6 +110,36 @@ async def _vendor_names(db: AsyncSession) -> list[str]:
         return []
 
 
+INVOICE_LOOKUP_LIMIT = 50
+
+
+async def visible_invoices(db: AsyncSession, user: CurrentUser) -> list[intent.InvoiceRef]:
+    """Invoices this user may see, newest first: staff see all, anyone else
+    only the ones they uploaded (the same rule retrieval applies to
+    document passages)."""
+    staff = user.role in intent.STAFF
+    try:
+        rows = (await db.execute(text(
+            "SELECT d.id, d.document_number, COALESCE(v.name, d.vendor_name_raw) AS vendor, d.total, d.currency, "
+            "COALESCE(d.document_date, d.uploaded_at::date) AS day "
+            "FROM documents d LEFT JOIN vendors v ON v.id = d.vendor_id "
+            "WHERE d.document_type = 'invoice' AND (:staff OR lower(d.uploaded_by) = :email) "
+            "ORDER BY d.uploaded_at DESC NULLS LAST LIMIT :n"),
+            {"staff": staff, "email": (user.email or "").lower(), "n": INVOICE_LOOKUP_LIMIT})).all()
+    except Exception:
+        return []
+    return [intent.InvoiceRef(number=r.document_number, vendor=r.vendor,
+                              total=float(r.total) if r.total is not None else None, currency=r.currency,
+                              date=r.day.strftime("%d %b %Y") if r.day else None, doc_id=str(r.id)) for r in rows]
+
+
+async def clarifying_question(db: AsyncSession, user: CurrentUser, message: str) -> Optional[str]:
+    """Ask which vendor or which invoice before retrieving, when the message
+    is ambiguous about one."""
+    return (intent.clarify_vendor(message, await _vendor_names(db))
+            or intent.clarify_invoice(message, await visible_invoices(db, user)))
+
+
 async def query_llm_with_tools(history: list, user: CurrentUser, db: AsyncSession) -> str:
     """Kept under its old name so the chat endpoint's call doesn't change.
     Intent first (intent.py): conversational messages get a direct reply,
@@ -125,7 +155,7 @@ async def query_llm_with_tools(history: list, user: CurrentUser, db: AsyncSessio
                                 vendor=names[0] if names else None, shown=said[-1] if said else "")
         if kind.kind == "licence_anomalies":
             return await topics.answer_licence_anomalies(db, user)
-        question = intent.clarify_vendor(asked[-1], await _vendor_names(db))
+        question = await clarifying_question(db, user, asked[-1])
         if question:
             return question
     try:
@@ -172,7 +202,7 @@ async def stream_llm_with_tools(history: list, user: CurrentUser, db: AsyncSessi
             yield f"data: {_json.dumps({'token': reply})}\n\n"
             yield f"data: {_json.dumps({'done': True, 'full_reply': reply})}\n\n"
             return
-        question = intent.clarify_vendor(asked[-1], await _vendor_names(db))
+        question = await clarifying_question(db, user, asked[-1])
         if question:
             yield f"data: {_json.dumps({'token': question})}\n\n"
             yield f"data: {_json.dumps({'done': True, 'full_reply': question})}\n\n"

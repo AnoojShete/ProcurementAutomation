@@ -423,6 +423,8 @@ async def get_contract(contract_id: str, db: AsyncSession = Depends(get_db),
     signers = await signing_service.signers_of(db, contract_id)
     if signers:
         serialized["signers"] = [signing_service.signer_view(s) for s in signers]
+    if user.role in STAFF_ROLES and contract.status == "draft":
+        serialized["auto_send_note"] = await contract_service.auto_send_note(db, contract_id)
     if user.role in STAFF_ROLES and contract.status == "draft" and contract.vendor_id:
         vendor = await db.get(Vendor, contract.vendor_id)
         serialized["vendor_contact_email"] = getattr(vendor, "contact_email", None)

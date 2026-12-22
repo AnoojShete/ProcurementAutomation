@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, X } from "lucide-react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, Check, X } from "lucide-react";
 import { vendorsApi } from "@/api/vendors";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -45,7 +46,25 @@ export function PaymentChangeVerify({
     }
   };
 
+  const shared = change.account_also_on ?? [];
+
   return (
+    <div className="flex flex-col gap-2">
+    {shared.length > 0 && (
+      <p className="flex items-start gap-1.5 text-sm text-danger">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+        <span>
+          This account is already on file for{" "}
+          {shared.map((v, i) => (
+            <span key={v.vendor_id}>
+              {i > 0 && ", "}
+              <Link to={`/app/vendors/${v.vendor_id}`} className="font-medium underline">{v.name}</Link>
+            </span>
+          ))}
+          . Two vendors paid into one account is a common invoice-fraud pattern.
+        </span>
+      </p>
+    )}
     <div className="flex flex-wrap items-center gap-2">
       <input
         value={channel}
@@ -60,6 +79,7 @@ export function PaymentChangeVerify({
       <Button size="sm" variant="secondary" icon={<X className="size-3.5" />} disabled={!channel} loading={busy === "reject"} onClick={() => decide(false)}>
         Reject
       </Button>
+    </div>
     </div>
   );
 }

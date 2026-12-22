@@ -195,7 +195,9 @@ async def list_payment_changes(vendor_id: str, db: AsyncSession = Depends(get_db
         .order_by(VendorPaymentChangeRequest.created_at.desc())
     )
     changes = list(result.scalars().all())
-    return DataResponse(data=[_serialize_change(c) for c in changes])
+    from app.services.vendor_genuineness import account_also_on
+    return DataResponse(data=[{**_serialize_change(c), "account_also_on": await account_also_on(db, c)}
+                              for c in changes])
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +281,9 @@ async def list_pending_payment_changes(db: AsyncSession = Depends(get_db)):
             .order_by(VendorPaymentChangeRequest.created_at.desc())
         )
     ).all()
-    return DataResponse(data=[{**_serialize_change(c), "vendor_name": name} for c, name in rows])
+    from app.services.vendor_genuineness import account_also_on
+    return DataResponse(data=[{**_serialize_change(c), "vendor_name": name,
+                               "account_also_on": await account_also_on(db, c)} for c, name in rows])
 
 
 # ── Onboarding (BR-4) ──────────────────────────────────────────────────────

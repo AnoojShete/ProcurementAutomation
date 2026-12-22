@@ -178,6 +178,17 @@ class TestAutoSend:
         monkeypatch.setattr(contract_service, "send_for_signature", self.send)
         self.audit = AsyncMock()
         monkeypatch.setattr(contract_service, "write_audit_log", self.audit)
+        # Under contract.auto_send_max_amount unless a test says otherwise.
+        monkeypatch.setattr(contract_service, "_contract_amount", AsyncMock(return_value=10000.0))
+        monkeypatch.setattr(contract_service, "auto_send_max_amount", lambda: 50000.0)
+
+    def test_above_the_amount_limit_stays_a_draft_and_says_why(self, monkeypatch):
+        monkeypatch.setattr(contract_service, "_contract_amount", AsyncMock(return_value=180000.0))
+        assert run(contract_service.auto_send_for_signature(_db(), "p", _contract())) == "above_limit"
+        self.send.assert_not_awaited()
+        action, payload = self.audit.await_args.args[3], self.audit.await_args.args[4]
+        assert action == "auto_send_skipped"
+        assert "₹180,000" in payload["reason"] and "₹50,000" in payload["reason"]
 
     def test_drop_folder_contract_is_sent_once_through_the_auto_provider(self):
         assert run(contract_service.auto_send_for_signature(_db(), "producer", _contract())) == "sent"

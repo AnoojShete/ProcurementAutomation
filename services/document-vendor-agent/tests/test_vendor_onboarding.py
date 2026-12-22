@@ -104,7 +104,7 @@ def test_onboarded_vendor_has_status_onboarding(monkeypatch):
     db = _db()
     vendor, check, missing = run(vo.onboard_vendor(
         db, None,
-        _profile(inherent_tier="critical", swift_bic="CHASUS33XXX", bank_name="JPMorgan", website="https://acme.com"),
+        _profile(inherent_tier="critical", swift_bic="CHASUS33XXX", bank_name="JPMorgan", website="https://acme.example"),
         "fin@x", set(), None
     ))
     assert vendor is not None
@@ -112,7 +112,7 @@ def test_onboarded_vendor_has_status_onboarding(monkeypatch):
     assert vendor.inherent_tier == "critical"
     assert vendor.swift_bic == "CHASUS33XXX"
     assert vendor.bank_name == "JPMorgan"
-    assert vendor.website == "https://acme.com"
+    assert vendor.website == "https://acme.example"
 
 
 def test_foreign_vendor_with_swift_bic():

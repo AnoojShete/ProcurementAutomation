@@ -126,6 +126,37 @@ def test_nginx_rate_limits_credentials_and_sets_csp():
     assert "Content-Security-Policy" in conf and "script-src 'self'" in conf
 
 
+def _nginx_locations(conf: str) -> dict[str, str]:
+    """location pattern -> its block body (nginx.conf has no nested blocks
+    inside locations)."""
+    return {m.group(1).strip(): m.group(2)
+            for m in re.finditer(r"location\s+([^{]+)\{([^{}]*)\}", conf)}
+
+
+def test_nginx_limits_every_api_call_and_the_costly_ones_harder():
+    """API defence (Dec 22): a per-IP limit on all of /api/ (static files
+    excluded), and stricter ones where a request costs real work: asking the
+    assistant (a language-model call) and uploading (virus scan + OCR).
+    nginx drops an inherited limit_req as soon as a location sets its own,
+    so a location with its own zone must repeat api_general."""
+    conf = (ROOT / "infra/nginx/nginx.conf").read_text(encoding='utf-8', errors='ignore')
+    assert re.search(r"limit_req_zone \$binary_remote_addr zone=api_general:\S+ rate=\d+r/s", conf)
+    # A regex map would reset $1 for the locations that pass it on (broke login, Dec 22).
+    assert not re.search(r"map [^{]*\{[^}]*~", conf), "regex map clobbers location captures"
+    assert "zone=static_files" in _nginx_locations(conf)["/"]
+    server = conf.split("server {", 1)[1]
+    assert re.search(r"^    limit_req zone=api_general", server, re.M), "server-level default limit missing"
+    assert "limit_conn per_ip" in server and "server_tokens off" in conf
+    for loc, body in _nginx_locations(conf).items():
+        if "/api/" in loc and "limit_req" in body:
+            assert "zone=api_general" in body, f"{loc} sets its own limit and drops the general one"
+    locs = _nginx_locations(conf)
+    for loc in ("= /api/chat/stream", "/api/chat/"):
+        assert "zone=chat_ask" in locs[loc], loc
+    for loc in ("= /api/documents/upload", "= /api/documents/upload/batch"):
+        assert "zone=uploads" in locs[loc], loc
+
+
 def test_stateful_stores_keep_data_on_named_volumes():
     """Recreating a container (image update, `up --build`) must not lose
     data. Redis is the exception on purpose: only an idempotency cache."""

@@ -388,6 +388,8 @@ export interface VendorPaymentChange {
   new_routing_code?: string | null;
   new_beneficiary_name?: string | null;
   vendor_name?: string;
+  /** Pending only: other vendors already paid into the new account (VEND-2). */
+  account_also_on?: { vendor_id: string; name: string }[];
 }
 
 // --- contract-risk-agent: vendors/risk ---
@@ -730,6 +732,8 @@ export interface Contract {
   esign_provider_ref: string | null;
   /** Sent for signature by the platform after approval, nobody clicked "Send". */
   sent_automatically?: boolean;
+  /** Staff, draft only: why it wasn't sent for signature automatically (e.g. above contract.auto_send_max_amount). */
+  auto_send_note?: string | null;
   approval_channel?: string | null;
   signature_method?: string | null;
   bulk_batch_id?: string | null;

@@ -313,6 +313,9 @@ export function ContractActions({
             </Button>
           )}
       </div>
+      {staff && contract.status === "draft" && contract.auto_send_note && (
+        <p className="text-sm text-ink-2">Not sent automatically: {contract.auto_send_note}.</p>
+      )}
       {signers.length > 0 && contract.status !== "draft" && <SignerList signers={signers} />}
       {!staff && contract.status !== "signed" && (
         <p className="text-xs text-slate-500">Signing is done by an approver, finance or admin.</p>
